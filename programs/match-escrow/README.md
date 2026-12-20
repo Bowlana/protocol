@@ -1,6 +1,6 @@
 # Bowlana SPL match escrow
 
-**Funding is disabled.** Bowlana has no approved mint or deployed escrow program. The team ran the host Rust unit tests successfully in private GitHub CI. An SBF build, execution of this program in a Solana validator and an independent audit are still outstanding. There is no on-chain binary to compare with this source.
+The [Rust program](src/lib.rs) defines match deposits, prize claims and refunds. **Funding is disabled.** Bowlana has no approved mint or deployed escrow program. The [automated checks](../../.github/workflows/release.yml) run the Rust tests on a host machine. They do not execute the program on a Solana validator or provide an independent audit.
 
 This crate does not convert an existing game balance into a token deposit. The program accepts only the policy returned by [approved_policy](src/lib.rs), currently `None`. No wallet credentials, program ID or release key are included.
 
