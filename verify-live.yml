@@ -1,0 +1,56 @@
+name: Compare production browser assets
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17,47 * * * *'
+permissions:
+  contents: read
+  attestations: read
+
+jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' || (vars.BOWLANA_RELEASE_TAG != '' && vars.BOWLANA_RELEASE_SHA != '' && vars.BOWLANA_ORIGIN != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Require the reviewed production reference
+        shell: bash
+        env:
+          TAG: ${{ vars.BOWLANA_RELEASE_TAG }}
+          SHA: ${{ vars.BOWLANA_RELEASE_SHA }}
+          ORIGIN: ${{ vars.BOWLANA_ORIGIN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" &&
+             "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ &&
+             "$SHA" =~ ^[0-9a-f]{40}$ &&
+             ( "$ORIGIN" == https://bowlana.xyz || "$ORIGIN" == https://bowlana.fun ) ]] || {
+            echo 'INCOMPLETE. Select the default branch and configure a release tag, exact commit and production HTTPS origin.'
+            exit 2
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Authenticate the independent release before trusting its manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ vars.BOWLANA_RELEASE_TAG }}
+          SHA: ${{ vars.BOWLANA_RELEASE_SHA }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern verify-manifest.json --dir "$RUNNER_TEMP"
+          gh attestation verify "$RUNNER_TEMP/verify-manifest.json" --repo "$GITHUB_REPOSITORY" \
+            --source-ref "refs/tags/$TAG" --source-digest "$SHA" --deny-self-hosted-runners \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+      - name: Compare every listed file served by production
+        env:
+          ORIGIN: ${{ vars.BOWLANA_ORIGIN }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-release.mjs "$RUNNER_TEMP/verify-manifest.json" "$ORIGIN" | tee -a "$GITHUB_STEP_SUMMARY"

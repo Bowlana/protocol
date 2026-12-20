@@ -1,0 +1,77 @@
+name: Publisher manifest
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Check the fixed proof-only file set and inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          diff -u <(printf '%s\n' \
+            .github/workflows/release.yml .github/workflows/verify-live.yml \
+            README.md scripts/release-manifest.mjs scripts/verify-release.mjs \
+            tests/release-verification.mjs verify-manifest.json | LC_ALL=C sort) \
+            <(git ls-files | LC_ALL=C sort)
+          [[ -z "$(git ls-files --stage | grep -v '^100644 ' || true)" ]]
+          node tests/release-verification.mjs
+          node scripts/release-manifest.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publisher-manifest
+          path: verify-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      # No source checkout, dependency installation or artifact execution with these permissions.
+      - name: Require a protected release tag
+        shell: bash
+        env:
+          PROTECTED: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          [[ "$PROTECTED" == true && "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo 'Refusing to publish. Require a tag ruleset and a vMAJOR.MINOR.PATCH tag.'
+            exit 1
+          }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: publisher-manifest
+          path: signed
+      - name: Attest only the approved publisher manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-path: signed/verify-manifest.json
+      - name: Publish the protected tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" signed/verify-manifest.json \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes "Publisher-declared inventory at public proof commit $GITHUB_SHA. See README.md for verification scope."
