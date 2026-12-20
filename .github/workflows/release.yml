@@ -1,5 +1,6 @@
 name: Publisher manifest
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -39,7 +40,7 @@ jobs:
           retention-days: 7
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/tags/v')
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -72,6 +73,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq verify-manifest.json; then
+              gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern verify-manifest.json --dir "$RUNNER_TEMP"
+              cmp signed/verify-manifest.json "$RUNNER_TEMP/verify-manifest.json"
+            else
+              gh release upload "$GITHUB_REF_NAME" signed/verify-manifest.json --repo "$GITHUB_REPOSITORY"
+            fi
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" signed/verify-manifest.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
             --notes "Publisher-declared inventory at public proof commit $GITHUB_SHA. See README.md for verification scope."
