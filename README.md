@@ -1,6 +1,6 @@
 # Bowlana
 
-[Play Bowlana](https://bowlana.xyz) · [Player guide](https://bowlana-docs.gitbook.io/bowlana-docs-docs/) · [Releases](https://github.com/Bowlana/protocol/releases) · [Report a security issue](SECURITY.md)
+[Play Bowlana](https://bowlana.fun) · [Player guide](https://bowlana-docs.gitbook.io/bowlana-docs-docs/) · [Releases](https://github.com/Bowlana/protocol/releases) · [Report a security issue](SECURITY.md)
 
 Follow a wallet signature, trace a Battle Pass payment or check the math behind a ranked prize. You can run all three checks without connecting a wallet.
 

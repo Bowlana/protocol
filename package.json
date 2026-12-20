@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "node scripts/test.mjs",
-    "check:release": "node scripts/verify-release.mjs verify-manifest.json https://bowlana.xyz",
+    "check:release": "node scripts/verify-release.mjs verify-manifest.json https://bowlana.fun",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
