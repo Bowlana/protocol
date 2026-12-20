@@ -1,0 +1,21 @@
+[package]
+name = "bowlana-match-escrow"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+no-entrypoint = []
+
+[dependencies]
+borsh = { version = "=1.5.7", features = ["derive"] }
+solana-program = { version = "=2.3.0", features = ["borsh"] }
+spl-token = { version = "=8.0.0", features = ["no-entrypoint"] }
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
