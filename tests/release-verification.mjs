@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { checkManifest, inventoryRoot, parsePublished, sha256 } from '../scripts/release-manifest.mjs'
 import { compareRelease } from '../scripts/verify-release.mjs'
 
-const origin = 'https://bowlana.xyz'
+const origin = 'https://bowlana.fun'
 const manifest = '/verify-manifest.json'
 const sw = '/bowlana-sw.js'
 const css = '/_next/static/css/theme.css'
@@ -54,5 +54,8 @@ seen.clear()
 fixture.delete(manifest)
 assert.equal((await run()).status,'INCOMPLETE')
 assert.equal(seen.size,4)
-await assert.rejects(compareRelease(reference,'https://bowlana.xyz.invalid',get))
+await assert.rejects(compareRelease(reference,'https://bowlana.fun.invalid',get))
+seen.clear()
+await assert.rejects(compareRelease(reference,'https://bowlana.xyz',get))
+assert.equal(seen.size,0)
 console.log('Publisher inventory checks passed. All responses came from local fixtures.')
