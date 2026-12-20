@@ -1,6 +1,6 @@
 # How match payouts are calculated
 
-Ranked pots currently use **non-redeemable game credits**. The server stores the balance history. No wallet deposit, withdrawal or on-chain token burn occurs when these pots settle. The optional Battle Pass purchase uses a separate SOL transaction. The [mint review](MINT.md), private SPL simulation and proposed escrow program are separate from this ledger.
+Ranked pots use **non-redeemable game credits**. The server stores the balance history. No wallet deposit, withdrawal or on-chain token burn occurs when these pots settle. The optional Battle Pass purchase uses a separate SOL transaction. The [mint review](MINT.md), private SPL simulation and [SPL escrow program](../programs/match-escrow/) are separate from this ledger.
 
 ## Check the numbers
 

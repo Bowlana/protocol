@@ -1,6 +1,6 @@
-# Inspect a proposed Bowlana mint
+# Bowlana mint checks
 
-The [read-only inspector](../scripts/check-mint.mjs) checks one public mint against Bowlana’s launch criteria. No mint is currently approved. The command cannot select a mint for [the escrow program](../programs/match-escrow/), change the game, sign a transaction or move funds.
+The [read-only inspector](../scripts/check-mint.mjs) checks one public mint against Bowlana’s mint policy. No mint is currently approved. The command cannot select a mint for [the escrow program](../programs/match-escrow/), change the game, sign a transaction or move funds.
 
 ## Run locally
 
@@ -37,4 +37,4 @@ The following are Bowlana’s launch review criteria.
 
 ## Independent review
 
-Anyone can create an unrelated mint with compatible supply and permissions. Obtain the proposed address through independent authenticated project channels. Compare the full address and account state through a second trusted provider and check the recorded slots for freshness. A single RPC provider can return stale or fabricated data, including the reported cluster identity. The checker cannot establish issuer identity, brand affiliation, ownership, historical issuance, distribution, account freezes, liquidity, custody, payout safety or legal eligibility. Review those separately before any release decision. Never send funds to investigate a mismatch.
+Anyone can create an unrelated mint with compatible supply and permissions. Obtain the mint address through independent authenticated project channels. Compare the full address and account state through a second trusted provider and check the recorded slots for freshness. A single RPC provider can return stale or fabricated data, including the reported cluster identity. The checker cannot establish issuer identity, brand affiliation, ownership, historical issuance, distribution, account freezes, liquidity, custody, payout safety or legal eligibility. Review those separately before any release decision. Never send funds to investigate a mismatch.

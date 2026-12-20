@@ -17,7 +17,7 @@ Set `REPO` to the verified owner and repository, `TAG` to the approved release t
 
 ```bash
 set -euo pipefail
-: "${REPO:?set trusted Bowlana/Bowlana}" "${TAG:?set release tag}"
+: "${REPO:?set trusted Bowlana/protocol}" "${TAG:?set release tag}"
 : "${SHA:?set full public commit}" "${ORIGIN:?set official origin}"
 git clone --branch "$TAG" --depth=1 "https://github.com/$REPO.git" bowlana-review
 cd bowlana-review
@@ -50,4 +50,4 @@ A site could still serve older files while loading different code, or serve diff
 
 ## Release monitoring
 
-[Publisher manifest](../.github/workflows/release.yml) validates the source and inventory before attesting the file list for a protected release tag. [Compare production browser assets](../.github/workflows/verify-live.yml) authenticates the release against the configured tag, exact commit and repository. It requests comparisons at minutes 17 and 47 each hour UTC. Runs can be delayed. [Check the latest result](https://github.com/Bowlana/Bowlana/actions/workflows/verify-live.yml) for the time, origin and outcome.
+[Publisher manifest](../.github/workflows/release.yml) validates the source and inventory before attesting the file list for a protected release tag. [Compare production browser assets](../.github/workflows/verify-live.yml) authenticates the release against the configured tag, exact commit and repository. It requests comparisons at minutes 17 and 47 each hour UTC. Runs can be delayed. [Check the latest result](https://github.com/Bowlana/protocol/actions/workflows/verify-live.yml) for the time, origin and outcome.
