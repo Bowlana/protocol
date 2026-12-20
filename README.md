@@ -1,8 +1,8 @@
 # Bowlana
 
-[Play Bowlana](https://bowlana.xyz) · [Player guide](https://bowlana-docs.gitbook.io/bowlana-docs-docs/) · [Releases](https://github.com/Bowlana/Bowlana/releases) · [Report a security issue](SECURITY.md)
+[Play Bowlana](https://bowlana.xyz) · [Player guide](https://bowlana-docs.gitbook.io/bowlana-docs-docs/) · [Releases](https://github.com/Bowlana/protocol/releases) · [Report a security issue](SECURITY.md)
 
-Inspect what your wallet signs, where a payment goes and how a ranked pot settles. You can read the code and run the checks without a wallet.
+Follow a wallet signature, trace a Battle Pass payment or check the math behind a ranked prize. You can run all three checks without connecting a wallet.
 
 **Signing in is free.** Expect a message that names your wallet and the site, with a three-minute expiry. Reject a transaction or spending approval during sign-in. Never enter a seed phrase or private key.
 
@@ -11,7 +11,7 @@ Inspect what your wallet signs, where a payment goes and how a ranked pot settle
 | Action | What happens | Start here |
 | --- | --- | --- |
 | Connect a wallet | The browser checks the login message. The server verifies the signature and consumes the challenge once. | [Wallet guide](docs/WALLET.md) · [Client](lib/client.ts) · [Server](lib/wallet-server.ts) |
-| Buy a Season 1 Battle Pass | When enabled, checkout requires a separate approval for a one-time transfer of 0.1 SOL plus the network fee. | [Checkout guide](docs/PURCHASES.md) · [Transaction](lib/pass-transfer.ts) · [Receipt checks](lib/pass-finality.ts) |
+| Buy a Season 1 Battle Pass | Checkout requires a separate approval for a one-time transfer of 0.1 SOL plus the network fee. | [Checkout guide](docs/PURCHASES.md) · [Transaction](lib/pass-transfer.ts) · [Receipt checks](lib/pass-finality.ts) |
 | Play ranked | Both players reserve the same entry in non-redeemable game credits. The server settles a validated result or handles a refund. | [Prize examples](docs/PAYOUTS.md) · [Payouts](lib/payouts.ts) · [Ledger](lib/pot-server.ts) |
 | Inspect SPL escrow | **Funding is disabled.** There is no approved $BOWLANA mint or deployed Bowlana escrow program. | [Mint policy](docs/MINT.md) · [Rust program](programs/match-escrow/) · [Simulation](lib/token-rail.ts) |
 
@@ -43,8 +43,8 @@ cargo test --manifest-path programs/match-escrow/Cargo.toml
 
 ## What you can verify
 
-This is a public source snapshot of the wallet, payment, escrow and payout code. The game, matchmaking, replay engine, media and production configuration remain private. The public payout handler requires the private server's result validator. Passing the tests cannot establish the winner of a real match.
+Each release includes the wallet, payment, escrow and payout code for that version. The game, matchmaking, replay engine, media and production configuration remain private. The public payout handler requires the private server's result validator. Passing the tests cannot establish the winner of a real match.
 
-See [source boundaries and release checks](docs/BUILDS.md) to compare the listed browser files with a signed release. The checks cover those files only. No independent audit or on-chain execution is claimed.
+See [source boundaries and release checks](docs/BUILDS.md) to compare the listed browser files with a signed release. The checks cover those files only. The escrow code has no independent audit or on-chain deployment.
 
 © Bowlana. All rights reserved. This repository is available for inspection. No open-source license is granted. Third-party components retain their own licenses.
