@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { checkManifest, parsePublished, sha256 } from './release-manifest.mjs'
 
-const origins = new Set(['https://bowlana.xyz', 'https://bowlana.fun'])
+const siteOrigin = 'https://bowlana.fun'
 const maxBytes = 16 * 1024 * 1024
 
 async function download(get, url, limit) {
@@ -25,7 +25,7 @@ async function download(get, url, limit) {
 
 export async function compareRelease(reference, origin, get = fetch) {
   const { root, files } = checkManifest(reference)
-  if (!origins.has(origin)) throw new Error('Use https://bowlana.xyz or https://bowlana.fun')
+  if (origin !== siteOrigin) throw new Error('Use ' + siteOrigin)
   const failed = [], changed = []
   // Check that the host advertises this release, then independently fetch
   // every asset from the *reference* list even if that declaration is missing.
@@ -52,7 +52,7 @@ export async function compareRelease(reference, origin, get = fetch) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [file, origin = 'https://bowlana.xyz', ...extra] = process.argv.slice(2)
+  const [file, origin = siteOrigin, ...extra] = process.argv.slice(2)
   try {
     if (!file || extra.length) throw new Error('Usage: node scripts/verify-release.mjs RELEASE_MANIFEST [SITE_ORIGIN]')
     const reference = parsePublished(await readFile(file, 'utf8'))
