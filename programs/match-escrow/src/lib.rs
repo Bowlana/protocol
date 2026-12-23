@@ -1,4 +1,4 @@
-//! Legacy SPL Token escrow review candidate. No mint approved. Not deployed.
+//! SPL Token escrow review candidate. No mint approved. Not deployed.
 use borsh::{BorshDeserialize, BorshSerialize};
 use solana_program::{
     account_info::AccountInfo, clock::Clock, entrypoint::ProgramResult,
@@ -12,12 +12,13 @@ use spl_token::{instruction as token, state::{Account, AccountState, Mint}};
 #[cfg(not(feature = "no-entrypoint"))]
 solana_program::entrypoint!(process_instruction);
 
-const MATCH: &[u8] = b"bowlana:match:v1";
+const MATCH: &[u8] = b"bowlana:match:v2";
 const YEAR: &[u8] = b"bowlana:burn:v1";
-const TAG: [u8; 8] = *b"BOWLMA01";
+const TAG: [u8; 8] = *b"BOWLMA02";
 const LEDGER: [u8; 8] = *b"BOWLYR01";
 const ZERO: [u8; 32] = [0; 32];
 const ATA: Pubkey = solana_program::pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+const TOKEN22: Pubkey = solana_program::pubkey!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 const FEE_CAP: u64 = 5_000;
 const ANNUAL_CAP: u64 = 20_000_000;
 const COURTS: [(u8, u64); 20] = [
@@ -36,6 +37,7 @@ fn approved_policy() -> Option<Policy> {
 #[derive(BorshDeserialize, BorshSerialize, PartialEq, Eq, Clone, Copy, Debug)]
 pub struct Policy {
     pub mint: Pubkey,
+    pub token_program: Pubkey,
     pub decimals: u8,
     pub sponsor: Pubkey,
     pub referees: [Pubkey; 3],
@@ -83,7 +85,7 @@ pub struct Receipt {
     pub burned: u64,
     pub claimed: u8, // bit per recipient
 }
-const RECEIPT_SIZE: usize = 8 + 32 + 64 + (8 * 32 + 1 + 2 + 2 + 8 + 1 + 24) + 1 + 32 + 8 + 40 + 8 + 1;
+const RECEIPT_SIZE: usize = 8 + 32 + 64 + (9 * 32 + 1 + 2 + 2 + 8 + 1 + 24) + 1 + 32 + 8 + 40 + 8 + 1;
 
 #[derive(BorshDeserialize, BorshSerialize)]
 struct Journal { magic: [u8; 8], mint: Pubkey, year: u16, burned: u64 }
@@ -115,6 +117,7 @@ fn court_entry(lane: u8, unit: u64) -> R<u64> {
 }
 fn validate_terms(t: &Terms, id: [u8; 32], players: [Pubkey; 2], slot: u64, vault: Pubkey) -> ProgramResult {
     let p = &t.policy;
+    valid(supported(&p.token_program) && (3..=9).contains(&p.decimals))?;
     valid(id != ZERO && slot <= t.accept_by && t.accept_by < t.refund_at
         && t.refund_at - slot <= u64::from(p.max_lock_slots))?;
     let ids = [
@@ -243,22 +246,64 @@ fn allocate<'a>(
     valid(a.owner == program)
 }
 
+fn supported(id: &Pubkey) -> bool { *id == spl_token::id() || *id == TOKEN22 }
+
+// Metadata has no authority over transfers. Do not depend on a mutable name,
+// URL or pointer destination during recovery. Check identity at onboarding.
+fn check_layout(data: &[u8], program: &Pubkey, mint: bool) -> ProgramResult {
+    valid(supported(program))?;
+    let base = if mint { Mint::LEN } else { Account::LEN };
+    if data.len() == base { return Ok(()); }
+    valid(*program == TOKEN22 && data.len() > 166 && data.len() != 355)?;
+    valid(data[base..165].iter().all(|b| *b == 0) && data[165] == if mint {1} else {2})?;
+    let mut tlv = &data[166..];
+    let mut flags = 0u8;
+    while !tlv.is_empty() {
+        valid(tlv.len() >= 4)?;
+        let kind = u16::from_le_bytes([tlv[0],tlv[1]]);
+        let size = usize::from(u16::from_le_bytes([tlv[2],tlv[3]]));
+        let flag = match (mint,kind,size) {
+            (true,18,64) => 1,       // MetadataPointer
+            (true,19,80..) => 2,    // TokenMetadata
+            (false,7,0) => 4,       // ImmutableOwner
+            _ => return Err(ProgramError::InvalidAccountData),
+        };
+        valid(flags & flag == 0 && tlv.len() >= 4 + size)?;
+        flags |= flag;
+        tlv = &tlv[4 + size..];
+    }
+    valid(flags == if mint {3} else {4})
+}
+
 fn check_mint(p: &Policy, mint: &AccountInfo, spl: &AccountInfo) -> ProgramResult {
-    valid(*spl.key == spl_token::id() && spl.executable && mint.owner == spl.key
+    valid(*spl.key == p.token_program && spl.executable && mint.owner == spl.key
         && *mint.key == p.mint && p.mint != spl_token::native_mint::id())?;
-    let m = Mint::unpack(&mint.try_borrow_data()?)?;
+    let bytes = mint.try_borrow_data()?;
+    check_layout(&bytes, spl.key, true)?;
+    let m = Mint::unpack(&bytes[..Mint::LEN])?;
     valid(m.decimals == p.decimals && m.freeze_authority.is_none() && m.mint_authority.is_none())
 }
 fn balance(account: &AccountInfo, p: &Policy, owner: &Pubkey, vault: bool) -> R<u64> {
     writable(account)?;
-    valid(account.owner == &spl_token::id())?;
-    let ata = derive(&ATA, &[owner.as_ref(), spl_token::id().as_ref(), p.mint.as_ref()])?.0;
+    valid(account.owner == &p.token_program)?;
+    let ata = derive(&ATA, &[owner.as_ref(), p.token_program.as_ref(), p.mint.as_ref()])?.0;
     valid(*account.key == ata)?;
-    let t = Account::unpack(&account.try_borrow_data()?)?;
+    let bytes = account.try_borrow_data()?;
+    check_layout(&bytes, &p.token_program, false)?;
+    let t = Account::unpack(&bytes[..Account::LEN])?;
     valid(t.owner == *owner && t.mint == p.mint && t.state == AccountState::Initialized
         && t.is_native.is_none())?;
     if vault { valid(t.delegate.is_none() && t.delegated_amount == 0 && t.close_authority.is_none())?; }
     Ok(t.amount)
+}
+
+// The checked transfer, burn and close instructions have identical wire
+// formats. The legacy builders themselves accept only the legacy program ID.
+fn route(mut ix: solana_program::instruction::Instruction, id: &Pubkey)
+    -> R<solana_program::instruction::Instruction> {
+    valid(supported(id) && ix.program_id == spl_token::id())?;
+    ix.program_id = *id;
+    Ok(ix)
 }
 
 fn transfer<'a>(
@@ -267,7 +312,7 @@ fn transfer<'a>(
     signers: &[&[&[u8]]],
 ) -> ProgramResult {
     valid(from.key != to.key)?;
-    let ix = token::transfer_checked(spl.key, from.key, mint.key, to.key, authority.key, &[], value, decimals)?;
+    let ix = route(token::transfer_checked(&spl_token::id(), from.key, mint.key, to.key, authority.key, &[], value, decimals)?, spl.key)?;
     invoke_signed(&ix, &[from.clone(), mint.clone(), to.clone(), authority.clone(), spl.clone()], signers)
 }
 
@@ -332,8 +377,8 @@ pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u
             r.decide(clock.slot, [*r1.key, *r2.key], outcome, evidence, j.burned)?;
             if r.burned > 0 {
                 writable(journal)?;
-                let ix = token::burn_checked(spl.key, vault.key, mint.key, state.key,
-                    &[], r.burned, p.decimals)?;
+                let ix = route(token::burn_checked(&spl_token::id(), vault.key, mint.key, state.key,
+                    &[], r.burned, p.decimals)?, spl.key)?;
                 invoke_signed(&ix, &[vault.clone(), mint.clone(), state.clone(), spl.clone()],
                     &[&[MATCH, &r.match_id, &[bump]]])?;
                 valid(add(balance(vault, &p, state.key, true)?, r.burned)? == before)?;
@@ -376,7 +421,7 @@ pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u
                 balance(target, &p, &p.destinations[2], false)?;
                 transfer(vault, target, state, mint, spl, dust, p.decimals, &[seeds])?;
             }
-            let close = token::close_account(spl.key, vault.key, sponsor.key, state.key, &[])?;
+            let close = route(token::close_account(&spl_token::id(), vault.key, sponsor.key, state.key, &[])?, spl.key)?;
             invoke_signed(&close, &[vault.clone(), sponsor.clone(), state.clone(), spl.clone()], &[seeds])
         }
     }
