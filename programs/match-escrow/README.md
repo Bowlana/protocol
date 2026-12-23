@@ -21,8 +21,11 @@ The Rust types define the Borsh wire format. Heights are slots, timestamps for a
 
 | Action | Ordered accounts | Purpose |
 | --- | --- | --- |
+| InitGate | gate W, sponsor WS, System Program | Initialize in paused state |
+| Pause | gate W, sponsor or referee S | Stop new deposits |
+| Resume | gate W, two distinct referees S | Reopen deposits after review |
 | OpenYear | journal W, sponsor WS, System Program | Initialize this mint’s current UTC year once |
-| Fund | receipt W, vault ATA W, mint, first S, first ATA W, second S, second ATA W, sponsor WS, System Program, pinned Token Program, journal | Deposit both exact entries in one transaction |
+| Fund | receipt W, vault ATA W, mint, first S, first ATA W, second S, second ATA W, sponsor WS, System Program, pinned Token Program, journal, gate | Deposit both exact entries in one transaction |
 | Resolve | receipt W, vault ATA W, mint W, journal W, referee S, referee S, pinned Token Program | Record First, Second or Void, with evidence |
 | Timeout | receipt W | Establish fee-free refunds on expiry |
 | Claim | receipt W, vault ATA W, mint, recipient ATA W, pinned Token Program | Pay index 0 or 1 for the players, 2 for operations, 3 for rewards and 4 for the reserve |
@@ -32,9 +35,11 @@ Derive the receipt PDA with the UTF-8 bytes of `bowlana:match:v2` and the match 
 
 The v2 receipt discriminator is `BOWLMA02`. The policy binds the 32-byte token program immediately after the mint. V1 and v2 receipts are incompatible. Never upgrade an active v1 deployment in place.
 
-## Checking escrow instructions
+## Deposit approval and recovery
 
-Run `node tests/escrow-plan.mjs` to exercise the [unsigned instruction planner](../../lib/escrow-plan.ts) against synthetic receipts. It derives the vault and beneficiary accounts and schedules unclaimed payments only. This check uses no RPC or wallet and cannot prove on-chain delivery.
+Derive the gate PDA with `bowlana:gate:v1` and the mint bytes. It stores `BOWLGATE`, a little-endian u64 counter and a paused flag. Fund appends the counter to its terms on the wire. Pause and Resume require the current counter and increment it on success. A pre-pause packet cannot be replayed after reopening. Resolution, refunds, claims and vault cleanup are independent of this gate. Changing the gate requires an approved policy.
+
+Run `node tests/escrow-plan.mjs` to exercise the [instruction planner](../../lib/escrow-plan.ts) against synthetic receipts. Confirm wallet terms independently. Both players sign the same single-instruction transaction before the sponsor. Recheck blockhash validity and the active gate before submission. The settlement loop requires a trusted finalized reader, durable idempotent submission and independent transfer reconciliation. No mainnet transport or production signer is connected.
 
 ## Offline review path
 
