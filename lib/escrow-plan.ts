@@ -1,6 +1,9 @@
 // Server-side unsigned instruction planner. No browser input, RPC, signer or
 // live payment switch. Use only independently verified finalized snapshots.
-import {address,getAddressEncoder,getProgramDerivedAddress,isOffCurveAddress,
+import {ed25519} from '@noble/curves/ed25519.js'
+import {appendTransactionMessageInstruction,blockhash,compileTransaction,
+ createTransactionMessage,getTransactionEncoder,setTransactionMessageFeePayer,
+ setTransactionMessageLifetimeUsingBlockhash,address,getAddressEncoder,getProgramDerivedAddress,isOffCurveAddress,
  type Address,type Instruction,type AccountRole} from '@solana/kit'
 import {TOKEN_PROGRAM_ADDRESS,findAssociatedTokenPda} from '@solana-program/token'
 import {courtFor} from './progression'
@@ -58,6 +61,7 @@ export async function escrowPlan(cfg:Config){
  const prefix=join(text('BOWLMA02'),id,...players.map(key),terms)
  const derive=async(...seeds:Uint8Array[])=>(await getProgramDerivedAddress({programAddress:program,seeds}))[0]
  const state=await derive(text('bowlana:match:v2'),id)
+ const gate=await derive(text('bowlana:gate:v1'),key(mint))
  const ata=async(owner:Address)=>(await findAssociatedTokenPda({owner,tokenProgram,mint}))[0]
  const [vault,...targets]=await Promise.all([state,...players,...destinations].map(ata))
  check(!keys.includes(vault)&&!keys.includes(state))
@@ -69,12 +73,56 @@ export async function escrowPlan(cfg:Config){
   programAddress:program,accounts,data:join(Uint8Array.of(tag),...parts)
  })
  const receipt=writable(state),pot=writable(vault),asset=meta(mint),spl=meta(tokenProgram)
- async function prepare(slot:bigint,year:number,mode:'paused'|'rehearsal'){
+ function gateEpoch(snapshot:Snapshot,paused:boolean){
+  const b=snapshot.data
+  check(snapshot.address===gate&&snapshot.programAddress===program&&snapshot.executable===false&&
+   b.length===17&&same(b.subarray(0,8),text('BOWLGATE'))&&b[16]===Number(paused))
+  return new DataView(b.buffer,b.byteOffset,b.byteLength).getBigUint64(8,true)
+ }
+ const initGate=()=>ix([writable(gate),meta(sponsor,3),meta(system)],6)
+ function pause(snapshot:Snapshot,by:Address){
+  check(by===sponsor||refs.includes(by))
+  return ix([writable(gate),signer(by)],7,u64(gateEpoch(snapshot,false)))
+ }
+ function resume(snapshot:Snapshot,a:Address,b:Address){
+  check(a!==b&&refs.includes(a)&&refs.includes(b))
+  return ix([writable(gate),signer(a),signer(b)],8,u64(gateEpoch(snapshot,true)))
+ }
+ async function prepare(slot:bigint,year:number,mode:'paused'|'rehearsal',snapshot:Snapshot){
+  const epoch=gateEpoch(snapshot,false)
   check(mode==='rehearsal'&&typeof slot==='bigint'&&slot>=zero&&slot<=acceptBy&&refundAt-slot<=BigInt(maxLock))
   const book=await journal(year)
   return {openYear:ix([writable(book),meta(sponsor,3),meta(system)],0),
    fund:ix([receipt,pot,asset,signer(players[0]),writable(targets[0]),signer(players[1]),writable(targets[1]),
-    meta(sponsor,3),meta(system),spl,meta(book)],1,id,terms)}
+    meta(sponsor,3),meta(system),spl,meta(book),meta(gate)],1,id,terms,u64(epoch))}
+ }
+ // Construct a single instruction locally. The two players sign independently.
+ // The sponsor sees both validated signatures before paying rent and fees.
+ async function fundingPacket(slot:bigint,year:number,snapshot:Snapshot,hash:string){
+  const {fund}=await prepare(slot,year,'rehearsal',snapshot)
+  const base=setTransactionMessageFeePayer(sponsor,createTransactionMessage({version:'legacy'}))
+  const msg=setTransactionMessageLifetimeUsingBlockhash({blockhash:blockhash(hash),lastValidBlockHeight:zero},base)
+  const tx=compileTransaction(appendTransactionMessageInstruction(fund,msg))
+  const original=Uint8Array.from(getTransactionEncoder().encode(tx))
+  const required=Object.keys(tx.signatures)
+  const offset=193
+  check(original.length<=1232&&original[0]===3&&required[0]===sponsor&&players.every(a=>required.includes(a)))
+  const message=original.slice(offset)
+  const collected=new Map<Address,Uint8Array>()
+  function accept(who:Address,wire:Uint8Array){
+   const index=required.indexOf(who)
+   check(index>=0&&wire.length===original.length&&wire[0]===3&&same(message,wire.subarray(offset)))
+   check(!collected.has(who)&&(index!==0||players.every(a=>collected.has(a))))
+   const sig=Uint8Array.from(wire.subarray(1+64*index,65+64*index))
+   check(ed25519.verify(sig,message,key(who),{zip215:false}))
+   collected.set(who,sig)
+  }
+  function packet(){
+   const data=original.slice()
+   for(const [who,sig] of collected)data.set(sig,1+64*required.indexOf(who))
+   return data
+  }
+  return {packet,accept,complete:()=>{check(collected.size===3);return packet()}}
  }
  // Recompute from the program receipt after every submission, including a
  // dropped response. Never treat a submitted transaction as a paid claim.
@@ -116,5 +164,35 @@ export async function escrowPlan(cfg:Config){
   // Only submit a close if the canonical vault is still open.
   return {stage:'claimed',instructions:[],close:ix([receipt,pot,asset,writable(targets[4]),writable(sponsor),spl],5)}
  }
- return {state,vault,prepare,next}
+ // One attempt per finalized snapshot. Transport owns the durable outbox
+ // and must retain an ambiguous submission until confirmation or expiry.
+ type Observation={receipt:Snapshot,slot:bigint,year:number,commitment:'finalized'}
+ type Transport={
+  read:(state:Address)=>Promise<Observation>,
+  submitOnce:(id:string,instruction:Instruction)=>Promise<'confirmed'|'pending'>,
+  reconcile:(state:Address,snapshot:Observation)=>Promise<boolean>
+ }
+ async function settle(transport:Transport,result?:Result){
+  let last=BigInt(-1)
+  const sent=new Set<string>()
+  for(let round=0;round<7;round++){
+   const snapshot=await transport.read(state)
+   check(snapshot.commitment==='finalized'&&snapshot.slot>=last)
+   last=snapshot.slot
+   const plan=await next(snapshot.receipt,last,snapshot.year,result)
+   if(plan.stage==='funded')return 'awaiting-result'
+   if(plan.stage==='claimed'){
+    return await transport.reconcile(state,snapshot)===true?'reconciled':'review'
+   }
+   const instruction=plan.instructions[0]
+   check(instruction?.data)
+   const op=instruction.data[0]===4?'claim-'+instruction.data[1]:plan.stage
+   const request=program+'/'+state+'/'+op
+   if(sent.has(request))return 'pending'
+   sent.add(request)
+   if(await transport.submitOnce(request,instruction)!=='confirmed')return 'pending'
+  }
+  return 'review'
+ }
+ return {state,vault,gate,initGate,pause,resume,prepare,fundingPacket,next,settle}
 }
