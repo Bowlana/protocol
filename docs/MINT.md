@@ -1,10 +1,10 @@
-# Bowlana mint checks
+# Inspect a proposed Bowlana mint
 
-The [read-only inspector](../scripts/check-mint.mjs) checks one public mint against Bowlana’s mint policy. No mint is currently approved. The command cannot select a mint for [the escrow program](../programs/match-escrow/), change the game, sign a transaction or move funds.
+This optional command reads a single public Solana mint. It cannot change the game, approve a token, enable payments, sign a transaction or move funds. Ranked game credits remain separate from token deposits.
 
 ## Run locally
 
-From the repository root with dependencies installed, run the offline suite first. It uses synthetic account bytes and never contacts an RPC provider.
+From a trusted checkout with the locked dependencies installed, run the offline suite first.
 
 ```sh
 node tests/check-mint.mjs
@@ -26,15 +26,15 @@ The default endpoint is Solana’s public mainnet RPC. To use a different truste
 
 ## Inspection policy
 
-The only RPC methods are [getGenesisHash](https://solana.com/docs/rpc/http/getgenesishash) and [getAccountInfo](https://solana.com/docs/rpc/http/getaccountinfo). The checker requires the pinned Solana mainnet genesis hash, then requests a finalized base64 account. It checks the original SPL Token program owner, an initialized non-executable [82-byte mint](https://docs.rs/spl-token-interface/latest/src/spl_token_interface/state.rs.html), a positive lamport balance and valid option tags. Wrapped SOL, Token-2022 and extensions are outside this policy.
+The only RPC methods are [getGenesisHash](https://solana.com/docs/rpc/http/getgenesishash) and [getAccountInfo](https://solana.com/docs/rpc/http/getaccountinfo). The checker requires the pinned Solana mainnet genesis hash, then requests a finalized base64 account. It checks an initialized, non-executable 82-byte base mint, positive lamports and valid authority tags. The original SPL Token Program requires exactly 82 bytes. The [Token-2022 program](https://www.solana-program.com/docs/token-2022) may have the same base layout or exactly one self-referencing MetadataPointer plus one embedded TokenMetadata record. The checker validates padding, lengths, UTF-8 and mint identity without loading external URLs. All other extensions, including transfer fees, transfer hooks and permanent delegates, block review. Verify both the token program and mint independently. A compatible layout alone cannot identify a Pump.fun issuance.
 
 The following are Bowlana’s launch review criteria.
 
 - Both [mint and freeze authorities](https://solana.com/docs/tokens/basics/create-mint) must be disabled. An active authority always blocks this review.
 - The observed supply must equal the launch supply in `lib/economy.ts`, currently 1,000,000,000 whole tokens. A burn before inspection can cause a mismatch. Investigate it against issuance and burn history independently.
 - Precision must fit the current rail’s nine-decimal maximum and represent one eighth exactly, yielding 3 through 9 decimals. A lower precision can round a partial burn at the annual cap even if an ordinary match appears to balance.
-- The checker reads the [entry schedule](../lib/progression.ts), [fee rules](../lib/economy.ts) and [payout plan](../lib/match-plan.ts) in this repository. For each of 20 distinct arenas it checks entry, pot, payout, the capped 2% fee, the 5/8 operations, 2/8 rewards and 1/8 burn split, and the unallocated remainder at all seven fractional eighths near the annual cap. Calculations use exact base units with unsigned 64-bit bounds.
+- The checker loads `lib/progression.ts`, `lib/economy.ts` and `lib/match-plan.ts` locally. For each of 20 distinct arenas it checks entry, pot, payout, the capped 2% fee, the 5/8 operations, 2/8 rewards and 1/8 burn split, and the unallocated remainder at all seven fractional eighths near the annual cap. Calculations use exact base units with unsigned 64-bit bounds.
 
 ## Independent review
 
-Anyone can create an unrelated mint with compatible supply and permissions. Obtain the mint address through independent authenticated project channels. Compare the full address and account state through a second trusted provider and check the recorded slots for freshness. A single RPC provider can return stale or fabricated data, including the reported cluster identity. The checker cannot establish issuer identity, brand affiliation, ownership, historical issuance, distribution, account freezes, liquidity, custody, payout safety or legal eligibility. Review those separately before any release decision. Never send funds to investigate a mismatch.
+Anyone can create an unrelated mint with compatible supply and permissions. Obtain the proposed address through independent authenticated project channels. Compare the full address and account state through a second trusted provider and check the recorded slots for freshness. A single RPC provider can return stale or fabricated data, including the reported cluster identity. The checker cannot establish issuer identity, brand affiliation, ownership, historical issuance, distribution, account freezes, liquidity, custody, payout safety or legal eligibility. Review those separately before any release decision. Never send funds to investigate a mismatch.
