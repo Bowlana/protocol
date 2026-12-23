@@ -8,19 +8,24 @@ const mod=await build({stdin:{resolveDir:process.cwd(),contents:`
 `},write:false,bundle:true,platform:'node',format:'esm',plugins:[{
  name:'solana',setup(b){b.onResolve({filter:/^@solana/},({path})=>({path:import.meta.resolve(path),external:true}))}
 }]})
-const {escrowPlan,token22,courts}=await import('data:text/javascript;base64,'+Buffer.from(mod.outputFiles[0].text+'\n//# sourceURL=planner.mjs').toString('base64'))
+const {escrowPlan,rankedAsset,token22,courts}=await import('data:text/javascript;base64,'+Buffer.from(mod.outputFiles[0].text+'\n//# sourceURL=planner.mjs').toString('base64'))
 const signers=await Promise.all(Array.from({length:11},()=>generateKeyPairSigner()))
 const keys=signers.map(s=>s.address)
-const [program,mint,sponsor]=keys,players=keys.slice(3,5),referees=keys.slice(5,8),destinations=keys.slice(8)
+const mint=rankedAsset.mint
+const [program,otherMint,sponsor]=keys,players=keys.slice(3,5),referees=keys.slice(5,8),destinations=keys.slice(8)
 const cfg={program,mint,sponsor,players,referees,destinations,openingYear:2026,openingBurn:0n,maxLock:500,
  id:Buffer.alloc(32,7),acceptBy:100n,refundAt:500n,decimals:6,tokenProgram:token22,lane:22}
 const digest=Buffer.alloc(32,8)
 const key=a=>Buffer.from(getAddressEncoder().encode(a))
-for(const change of [{players:[sponsor,players[1]]},{tokenProgram:program},{lane:99},{id:Buffer.alloc(32)},{decimals:2}]){
+assert.equal(mint,'6vzVRhxbXWH7zVn4CZNqdRam4ow32ThUqhLHLFs6pump')
+assert.equal(rankedAsset.name,'ew')
+assert.equal(rankedAsset.symbol,'qqwe')
+for(const change of [{mint:otherMint},{tokenProgram:TOKEN_PROGRAM_ADDRESS},{decimals:9},{players:[sponsor,players[1]]},{tokenProgram:program},{lane:99},{id:Buffer.alloc(32)},{decimals:2}]){
  await assert.rejects(escrowPlan({...cfg,...change}))
 }
 let cases=0
-for(const tokenProgram of [token22,TOKEN_PROGRAM_ADDRESS])for(const {lane,entry} of courts){
+for(const epoch of [1,5])for(const {lane,entry} of courts){
+ const tokenProgram=token22
  const p=await escrowPlan({...cfg,lane,tokenProgram})
  const raw=Buffer.concat([Buffer.from('BOWLGATE'),Buffer.alloc(9)])
  const gate={address:p.gate,programAddress:program,data:raw,executable:false}
@@ -29,13 +34,15 @@ for(const tokenProgram of [token22,TOKEN_PROGRAM_ADDRESS])for(const {lane,entry}
  assert.equal(p.resume(gate,referees[0],referees[1]).data[0],8)
  assert.throws(()=>p.resume(gate,referees[0],referees[0]))
  await assert.rejects(p.prepare(90n,2026,'rehearsal',gate))
- raw[16]=0;raw[8]=1
+ raw[16]=0;raw[8]=epoch
  assert.equal(p.pause(gate,sponsor).data[0],7)
  assert.throws(()=>p.pause(gate,players[0]))
  await assert.rejects(p.prepare(90n,2026,'paused',gate))
  await assert.rejects(p.prepare(90n,2026,'rehearsal',{...gate,address:p.vault}))
  if(lane===22){
   const bundle=await p.fundingPacket(90n,2026,gate,program)
+  assert.equal(bundle.asset.mint,mint)
+  assert.equal(bundle.entry,BigInt(entry)*1000000n)
   const original=bundle.packet()
   assert.equal(original[0],3)
   assert(original.length<=1232)
@@ -56,7 +63,7 @@ for(const tokenProgram of [token22,TOKEN_PROGRAM_ADDRESS])for(const {lane,entry}
   bundle.accept(players[1],b)
   bundle.accept(sponsor,sp)
   assert.deepEqual(bundle.complete().slice(193),original.slice(193))
-  raw[8]=3
+  raw[8]=epoch+2
   const fresh=await p.fundingPacket(90n,2026,gate,program)
   assert.throws(()=>fresh.accept(players[0],a))
  }
@@ -124,4 +131,4 @@ for(const tokenProgram of [token22,TOKEN_PROGRAM_ADDRESS])for(const {lane,entry}
   cases++
  }
 }
-console.log(cases,'offline receipt scenarios passed on 20 arenas, both programs, both winners, void and timeout')
+console.log(cases,'offline receipt scenarios passed on 20 arenas, two gate epochs, both winners, void and timeout')
