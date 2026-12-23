@@ -17,6 +17,7 @@ lib/client.ts
 lib/device-wallet.ts
 lib/earnings.ts
 lib/economy.ts
+lib/escrow-plan.ts
 lib/league-server.ts
 lib/login-proof.ts
 lib/match-plan.ts
@@ -53,6 +54,7 @@ scripts/test.mjs
 scripts/verify-release.mjs
 tests/check-mint.mjs
 tests/economy.mjs
+tests/escrow-plan.mjs
 tests/pass-checkout.mjs
 tests/pass-finality.mjs
 tests/pass-fixture.mjs

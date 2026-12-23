@@ -4,6 +4,7 @@ import {build} from 'esbuild'
 import bs58 from 'bs58'
 import {getMintDecoder,getMintSize,TOKEN_PROGRAM_ADDRESS} from '@solana-program/token'
 
+export const token2022='TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 const mainnet='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'
 const nativeMint='So11111111111111111111111111111111111111112'
 const defaultEndpoint='https://api.mainnet-beta.solana.com'
@@ -22,7 +23,7 @@ function validateCandidate(mint){
  const bytes=bs58.decode(mint)
  requireFact(bytes.length===32&&bytes.some(Boolean)&&bs58.encode(bytes)===mint,error)
  requireFact(mint!==nativeMint,'NATIVE_MINT')
- requireFact(mint!==TOKEN_PROGRAM_ADDRESS&&mint!==mainnet,error)
+ requireFact(mint!==TOKEN_PROGRAM_ADDRESS&&mint!==token2022&&mint!==mainnet,error)
 }
 function endpoint(value=defaultEndpoint){
  const reason='INVALID_HTTPS_RPC_URL'
@@ -48,22 +49,60 @@ async function request(fetchImpl,url,id,method,params){
  requireFact(object(data)&&data.jsonrpc==='2.0'&&data.id===id&&!('error' in data)&&Object.hasOwn(data,'result'),'INVALID_RPC_RESPONSE')
  return data.result
 }
-function parseAccount(result){
+// Token-2022 base mint + padding, account type and little-endian TLV records.
+// Only inert metadata is allowed. Never fetch the URI or trust the ticker.
+function extensions(raw,address){
+ if(raw.length===82)return []
+ const bad='INVALID_TOKEN_2022_LAYOUT'
+ requireFact(raw.length>166&&raw.length!==355&&raw[165]===1&&!raw.subarray(82,165).some(Boolean),bad)
+ const seen=new Set(),key=Buffer.from(bs58.decode(address))
+ for(let i=166;i<raw.length;){
+  requireFact(i+4<=raw.length,bad)
+  const id=raw.readUInt16LE(i),size=raw.readUInt16LE(i+2)
+  i+=4
+  requireFact(!seen.has(id)&&i+size<=raw.length,bad)
+  requireFact(id===18||id===19,'UNSUPPORTED_TOKEN_2022_EXTENSION')
+  const v=raw.subarray(i,i+size)
+  requireFact(v.subarray(32,64).equals(key),bad)
+  if(id===18)requireFact(size===64,bad)
+  else {
+   let j=64
+   const word=()=>{requireFact(j+4<=size,bad);j+=4;return v.readUInt32LE(j-4)}
+   const str=()=>{
+    const len=word()
+    requireFact(j+len<=size,bad)
+    try{new TextDecoder('utf-8',{fatal:true}).decode(v.subarray(j,j+len))}catch{throw new Block(bad)}
+    j+=len
+   }
+   str();str();str()
+   const count=word()
+   requireFact(count<=(size-j)/8,bad)
+   for(let n=0;n<count;n++){str();str()}
+   requireFact(j===size,bad)
+  }
+  seen.add(id);i+=size
+ }
+ requireFact(seen.size===2,bad)
+ return ['MetadataPointer','TokenMetadata']
+}
+function parseAccount(result,address){
  requireFact(object(result)&&positive(result.context?.slot),'INVALID_FINALIZED_CONTEXT')
  const account=result.value
  requireFact(object(account)&&account.executable===false&&positive(account.lamports),'MISSING_OR_INVALID_ACCOUNT')
- requireFact(account.owner===TOKEN_PROGRAM_ADDRESS,'REQUIRE_LEGACY_SPL_TOKEN')
+ const modern=account.owner===token2022
+ requireFact(modern||account.owner===TOKEN_PROGRAM_ADDRESS,'UNSUPPORTED_TOKEN_PROGRAM')
  const data=account.data
- requireFact(account.space===82&&getMintSize()===82&&Array.isArray(data)&&data.length===2&&
-  data[1]==='base64'&&typeof data[0]==='string'&&data[0].length===112,'INVALID_MINT_LAYOUT')
+ requireFact((account.space===82||(modern&&positive(account.space)&&account.space>166&&account.space<=10240))&&getMintSize()===82&&Array.isArray(data)&&data.length===2&&
+  data[1]==='base64'&&typeof data[0]==='string'&&data[0].length===4*Math.ceil(account.space/3),'INVALID_MINT_LAYOUT')
  const raw=Buffer.from(data[0],'base64')
- requireFact(raw.length===82&&raw.toString('base64')===data[0],'INVALID_MINT_DATA')
+ requireFact(raw.length===account.space&&raw.toString('base64')===data[0],'INVALID_MINT_DATA')
  // Some decoders coerce invalid discriminants to booleans. Reject them before decoding.
  requireFact(raw.readUInt32LE(0)<=1&&raw.readUInt32LE(46)<=1,'INVALID_AUTHORITY_TAG')
  requireFact(raw[45]===1,'MINT_NOT_INITIALIZED')
- const mint=getMintDecoder().decode(raw)
+ const enabled=modern?extensions(raw,address):[]
+ const mint=getMintDecoder().decode(raw.subarray(0,82))
  requireFact(mint.isInitialized,'MINT_NOT_INITIALIZED')
- return mint
+ return {...mint,enabled}
 }
 
 let economy
@@ -120,7 +159,9 @@ export async function inspectMint(mint,{rpcUrl,fetchImpl=globalThis.fetch}={}){
   const genesis=await request(fetchImpl,url,1,'getGenesisHash',[])
   requireFact(genesis===mainnet,'WRONG_GENESIS')
   const result=await request(fetchImpl,url,2,'getAccountInfo',[mint,{encoding:'base64',commitment:'finalized'}])
-  const m=parseAccount(result)
+  const m=parseAccount(result,mint)
+  report.tokenProgram=result.value.owner
+  report.extensions=m.enabled
   const authority=option=>option.__option==='None'?'disabled':'active'
   report.observed={mint,slot:result.context.slot,decimals:m.decimals,supplyRaw:m.supply.toString(),
    mintAuthority:authority(m.mintAuthority),freezeAuthority:authority(m.freezeAuthority)}
