@@ -65,11 +65,14 @@ pub enum Status { Funded, FirstWon, SecondWon, Voided, TimedOut }
 #[derive(BorshDeserialize, BorshSerialize)]
 pub enum Action {
     OpenYear,
-    Fund { match_id: [u8; 32], terms: Terms },
+    Fund { match_id: [u8; 32], terms: Terms, epoch: u64 },
     Resolve { outcome: Outcome, evidence: [u8; 32] },
     Timeout,
     Claim { index: u8 },
     CloseVault,
+    InitGate,
+    Pause { epoch: u64 },
+    Resume { epoch: u64 },
 }
 
 #[derive(BorshDeserialize, BorshSerialize)]
@@ -316,6 +319,34 @@ fn transfer<'a>(
     invoke_signed(&ix, &[from.clone(), mint.clone(), to.clone(), authority.clone(), spl.clone()], signers)
 }
 
+const GATE: &[u8] = b"bowlana:gate:v1";
+const GATE_SIZE: usize = 17;
+#[derive(BorshDeserialize, BorshSerialize)]
+struct Gate { magic: [u8; 8], epoch: u64, paused: bool }
+impl Gate {
+    fn new() -> Self { Self { magic: *b"BOWLGATE", epoch: 0, paused: true } }
+    fn check(&self, epoch: u64, paused: bool) -> ProgramResult {
+        valid(self.magic == *b"BOWLGATE" && self.epoch == epoch && self.paused == paused)
+    }
+    fn change(&mut self, p: &Policy, epoch: u64, pause: bool, authorities: &[Pubkey]) -> ProgramResult {
+        self.check(epoch, !pause)?;
+        if pause {
+            valid(authorities.len() == 1 && (authorities[0] == p.sponsor || p.referees.contains(&authorities[0])))?;
+        } else {
+            valid(authorities.len() == 2 && authorities[0] != authorities[1]
+                && authorities.iter().all(|key| p.referees.contains(key)))?;
+        }
+        self.epoch = add(self.epoch, 1)?;
+        self.paused = pause;
+        Ok(())
+    }
+}
+fn load_gate(program: &Pubkey, gate: &AccountInfo, policy: &Policy) -> R<Gate> {
+    valid(*gate.key == derive(program, &[GATE, policy.mint.as_ref()])?.0
+        && gate.owner == program && !gate.executable && gate.data_len() == GATE_SIZE)?;
+    borsh::from_slice(&gate.try_borrow_data()?).map_err(|_| ProgramError::InvalidAccountData)
+}
+
 pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     valid(get_stack_height() == TRANSACTION_LEVEL_STACK_HEIGHT)?;
     let action: Action = borsh::from_slice(data).map_err(|_| ProgramError::InvalidInstructionData)?;
@@ -334,11 +365,32 @@ pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u
                 &[YEAR, p.mint.as_ref(), &raw, &[bump]], JOURNAL_SIZE)?;
             write(journal, &Journal { magic: LEDGER, mint: p.mint, year, burned })
         }
-        Action::Fund { match_id, terms } => {
-            let [state, vault, mint, a, source_a, b, source_b, sponsor, system, spl, journal] = accounts
+        Action::InitGate => {
+            let [gate,sponsor,system] = accounts else { return Err(ProgramError::InvalidArgument); };
+            let p = approved_policy().ok_or(ProgramError::InvalidArgument)?;
+            let (key,bump) = derive(program, &[GATE,p.mint.as_ref()])?;
+            valid(*sponsor.key == p.sponsor && *gate.key == key)?;
+            allocate(program,gate,sponsor,system,&[GATE,p.mint.as_ref(),&[bump]],GATE_SIZE)?;
+            write(gate,&Gate::new())
+        }
+        Action::Pause { epoch } | Action::Resume { epoch } => {
+            let pause = matches!(action, Action::Pause { .. });
+            let p = approved_policy().ok_or(ProgramError::InvalidArgument)?;
+            let [gate,auth @ ..] = accounts else { return Err(ProgramError::InvalidArgument); };
+            writable(gate)?;
+            valid(auth.len() == if pause {1} else {2})?;
+            let mut current = load_gate(program,gate,&p)?;
+            for a in auth { signer(a)?; }
+            let keys: Vec<Pubkey> = auth.iter().map(|a| *a.key).collect();
+            current.change(&p,epoch,pause,&keys)?;
+            write(gate,&current)
+        }
+        Action::Fund { match_id, terms, epoch } => {
+            let [state, vault, mint, a, source_a, b, source_b, sponsor, system, spl, journal, gate] = accounts
                 else { return Err(ProgramError::InvalidArgument); };
             let p = &terms.policy;
             valid(approved_policy() == Some(*p) && p.sponsor == *sponsor.key)?;
+            load_gate(program, gate, p)?.check(epoch,false)?;
             signer(a)?;
             signer(b)?;
             let (key, bump) = derive(program, &[MATCH, &match_id])?;
