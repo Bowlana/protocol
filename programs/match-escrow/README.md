@@ -1,6 +1,6 @@
 # Bowlana SPL match escrow
 
-**Funding is disabled. No mint is approved. No program is deployed. The v2 format requires validator checks and independent review.** This crate is separate from the running game. It never turns an existing balance into a token deposit. No network selection, wallet credentials, recovery data, program ID or release key is included.
+**Funding is disabled. The selected asset is [ew (qqwe)](https://solscan.io/token/6vzVRhxbXWH7zVn4CZNqdRam4ow32ThUqhLHLFs6pump), Token-2022 with six decimals. The funding policy is unset. No program is deployed. The v2 format requires validator checks and independent review.** This crate is separate from the running game. It never turns an existing balance into a token deposit. No network selection, wallet credentials, recovery data, program ID or release key is included.
 
 ## Agreement and custody
 
