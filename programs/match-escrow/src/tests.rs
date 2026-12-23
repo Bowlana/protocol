@@ -140,6 +140,19 @@ fn token_program_and_extensions_are_restricted() {
 }
 
 #[test]
+fn ranked_asset_is_exact_and_funding_stays_off() {
+    let mut p = fixture().terms.policy;
+    assert!(!ranked_asset(&p));
+    p.mint = RANKED_MINT;
+    assert!(!ranked_asset(&p));
+    p.token_program = TOKEN22;
+    assert!(ranked_asset(&p));
+    p.decimals = 9;
+    assert!(!ranked_asset(&p));
+    assert!(funding_policy().is_err());
+}
+
+#[test]
 fn gate_starts_paused_and_rejects_stale_deposits() {
     let mut r = fixture();
     let p = r.terms.policy;

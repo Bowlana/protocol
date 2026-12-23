@@ -1,4 +1,4 @@
-//! SPL Token escrow review candidate. No mint approved. Not deployed.
+//! SPL Token escrow review candidate. Asset pinned. No funding policy or deployment.
 use borsh::{BorshDeserialize, BorshSerialize};
 use solana_program::{
     account_info::AccountInfo, clock::Clock, entrypoint::ProgramResult,
@@ -19,6 +19,7 @@ const LEDGER: [u8; 8] = *b"BOWLYR01";
 const ZERO: [u8; 32] = [0; 32];
 const ATA: Pubkey = solana_program::pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const TOKEN22: Pubkey = solana_program::pubkey!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+const RANKED_MINT: Pubkey = solana_program::pubkey!("6vzVRhxbXWH7zVn4CZNqdRam4ow32ThUqhLHLFs6pump");
 const FEE_CAP: u64 = 5_000;
 const ANNUAL_CAP: u64 = 20_000_000;
 const COURTS: [(u8, u64); 20] = [
@@ -32,6 +33,14 @@ type R<T> = Result<T, ProgramError>;
 /// be compiled in before either new matches or annual journals can be opened.
 fn approved_policy() -> Option<Policy> {
     None
+}
+
+fn ranked_asset(p: &Policy) -> bool {
+    p.mint == RANKED_MINT && p.token_program == TOKEN22 && p.decimals == 6
+}
+
+fn funding_policy() -> R<Policy> {
+    approved_policy().filter(ranked_asset).ok_or(ProgramError::InvalidArgument)
 }
 
 #[derive(BorshDeserialize, BorshSerialize, PartialEq, Eq, Clone, Copy, Debug)]
@@ -354,7 +363,7 @@ pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u
     match action {
         Action::OpenYear => {
             let [journal, sponsor, system] = accounts else { return Err(ProgramError::InvalidArgument); };
-            let p = approved_policy().ok_or(ProgramError::InvalidArgument)?;
+            let p = funding_policy()?;
             let year = utc_year(clock.unix_timestamp)?;
             let raw = year.to_le_bytes();
             let (key, bump) = derive(program, &[YEAR, p.mint.as_ref(), &raw])?;
@@ -367,7 +376,7 @@ pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u
         }
         Action::InitGate => {
             let [gate,sponsor,system] = accounts else { return Err(ProgramError::InvalidArgument); };
-            let p = approved_policy().ok_or(ProgramError::InvalidArgument)?;
+            let p = funding_policy()?;
             let (key,bump) = derive(program, &[GATE,p.mint.as_ref()])?;
             valid(*sponsor.key == p.sponsor && *gate.key == key)?;
             allocate(program,gate,sponsor,system,&[GATE,p.mint.as_ref(),&[bump]],GATE_SIZE)?;
@@ -375,7 +384,7 @@ pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u
         }
         Action::Pause { epoch } | Action::Resume { epoch } => {
             let pause = matches!(action, Action::Pause { .. });
-            let p = approved_policy().ok_or(ProgramError::InvalidArgument)?;
+            let p = funding_policy()?;
             let [gate,auth @ ..] = accounts else { return Err(ProgramError::InvalidArgument); };
             writable(gate)?;
             valid(auth.len() == if pause {1} else {2})?;
@@ -389,7 +398,7 @@ pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u
             let [state, vault, mint, a, source_a, b, source_b, sponsor, system, spl, journal, gate] = accounts
                 else { return Err(ProgramError::InvalidArgument); };
             let p = &terms.policy;
-            valid(approved_policy() == Some(*p) && p.sponsor == *sponsor.key)?;
+            valid(funding_policy()? == *p && p.sponsor == *sponsor.key)?;
             load_gate(program, gate, p)?.check(epoch,false)?;
             signer(a)?;
             signer(b)?;
