@@ -11,6 +11,9 @@ import {annualCap} from './economy'
 import {matchPlan} from './match-plan'
 
 export const token22=address('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
+export const rankedAsset=Object.freeze({
+ mint:address('6vzVRhxbXWH7zVn4CZNqdRam4ow32ThUqhLHLFs6pump'),tokenProgram:token22,decimals:6,name:'ew',symbol:'qqwe'
+})
 const system=address('11111111111111111111111111111111')
 type Triple=readonly [Address,Address,Address]
 type Config={
@@ -41,7 +44,12 @@ const meta=(address:Address,role:AccountRole=0)=>({address,role})
 const writable=(a:Address)=>meta(a,1)
 const signer=(a:Address)=>meta(a,2)
 
+// The public entry point only accepts the owner-selected mainnet asset.
 export async function escrowPlan(cfg:Config){
+ check(cfg.mint===rankedAsset.mint&&cfg.tokenProgram===rankedAsset.tokenProgram&&cfg.decimals===rankedAsset.decimals)
+ return plan({...cfg,...rankedAsset})
+}
+async function plan(cfg:Config){
  const {program,mint,tokenProgram,decimals,sponsor,openingYear,openingBurn,maxLock,lane,acceptBy,refundAt}=cfg
  const players=[...cfg.players],destinations=[...cfg.destinations],refs=[...cfg.referees]
  const id=Uint8Array.from(cfg.id)
@@ -52,6 +60,7 @@ export async function escrowPlan(cfg:Config){
  check(new Set(keys).size===keys.length&&[...players,sponsor,...refs].every(a=>!isOffCurveAddress(address(a))))
  check(Number.isInteger(decimals)&&decimals>=3&&decimals<=9&&openingYear>=2026)
  check(refundAt>acceptBy&&refundAt-acceptBy<=BigInt(maxLock))
+ const confirmedEntry=court.entry
  const unit=BigInt(10)**BigInt(decimals)
  const raw=(amount:number)=>BigInt(amount*8)*unit/BigInt(8)
  check(openingBurn>=zero&&openingBurn<=raw(annualCap))
@@ -122,7 +131,7 @@ export async function escrowPlan(cfg:Config){
    for(const [who,sig] of collected)data.set(sig,1+64*required.indexOf(who))
    return data
   }
-  return {packet,accept,complete:()=>{check(collected.size===3);return packet()}}
+  return {asset:rankedAsset,entry:raw(confirmedEntry),packet,accept,complete:()=>{check(collected.size===3);return packet()}}
  }
  // Recompute from the program receipt after every submission, including a
  // dropped response. Never treat a submitted transaction as a paid claim.
