@@ -9,7 +9,8 @@ const mod=await build({stdin:{resolveDir:process.cwd(),contents:`
  name:'solana',setup(b){b.onResolve({filter:/^@solana/},({path})=>({path:import.meta.resolve(path),external:true}))}
 }]})
 const {escrowPlan,token22,courts}=await import('data:text/javascript;base64,'+Buffer.from(mod.outputFiles[0].text+'\n//# sourceURL=planner.mjs').toString('base64'))
-const keys=await Promise.all(Array.from({length:11},async()=>(await generateKeyPairSigner()).address))
+const signers=await Promise.all(Array.from({length:11},()=>generateKeyPairSigner()))
+const keys=signers.map(s=>s.address)
 const [program,mint,sponsor]=keys,players=keys.slice(3,5),referees=keys.slice(5,8),destinations=keys.slice(8)
 const cfg={program,mint,sponsor,players,referees,destinations,openingYear:2026,openingBurn:0n,maxLock:500,
  id:Buffer.alloc(32,7),acceptBy:100n,refundAt:500n,decimals:6,tokenProgram:token22,lane:22}
@@ -21,15 +22,52 @@ for(const change of [{players:[sponsor,players[1]]},{tokenProgram:program},{lane
 let cases=0
 for(const tokenProgram of [token22,TOKEN_PROGRAM_ADDRESS])for(const {lane,entry} of courts){
  const p=await escrowPlan({...cfg,lane,tokenProgram})
- await assert.rejects(p.prepare(90n,2026,'paused'))
- await assert.rejects(p.prepare(101n,2026,'rehearsal'))
- const {fund}=await p.prepare(90n,2026,'rehearsal')
- assert.deepEqual(fund.accounts.map(a=>a.role),[1,1,0,2,1,2,1,3,0,0,0])
+ const raw=Buffer.concat([Buffer.from('BOWLGATE'),Buffer.alloc(9)])
+ const gate={address:p.gate,programAddress:program,data:raw,executable:false}
+ raw[16]=1
+ assert.equal(p.initGate().data[0],6)
+ assert.equal(p.resume(gate,referees[0],referees[1]).data[0],8)
+ assert.throws(()=>p.resume(gate,referees[0],referees[0]))
+ await assert.rejects(p.prepare(90n,2026,'rehearsal',gate))
+ raw[16]=0;raw[8]=1
+ assert.equal(p.pause(gate,sponsor).data[0],7)
+ assert.throws(()=>p.pause(gate,players[0]))
+ await assert.rejects(p.prepare(90n,2026,'paused',gate))
+ await assert.rejects(p.prepare(90n,2026,'rehearsal',{...gate,address:p.vault}))
+ if(lane===22){
+  const bundle=await p.fundingPacket(90n,2026,gate,program)
+  const original=bundle.packet()
+  assert.equal(original[0],3)
+  assert(original.length<=1232)
+  const sign=async i=>{
+   const signer=signers[i],msg=original.slice(193),copy=original.slice()
+   const pos=[0,1,2].find(j=>key(signer.address).equals(Buffer.from(msg.subarray(4+32*j,36+32*j))))
+   copy.set(new Uint8Array(await crypto.subtle.sign('Ed25519',signer.keyPair.privateKey,msg)),1+64*pos)
+   return copy
+  }
+  assert.throws(()=>bundle.complete())
+  const a=await sign(3),b=await sign(4),sp=await sign(2)
+  assert.throws(()=>bundle.accept(sponsor,sp))
+  assert.throws(()=>bundle.accept(players[0],b))
+  const bad=a.slice();bad[bad.length-1]^=1
+  assert.throws(()=>bundle.accept(players[0],bad))
+  bundle.accept(players[0],a)
+  assert.throws(()=>bundle.accept(players[0],a))
+  bundle.accept(players[1],b)
+  bundle.accept(sponsor,sp)
+  assert.deepEqual(bundle.complete().slice(193),original.slice(193))
+  raw[8]=3
+  const fresh=await p.fundingPacket(90n,2026,gate,program)
+  assert.throws(()=>fresh.accept(players[0],a))
+ }
+ await assert.rejects(p.prepare(101n,2026,'rehearsal',gate))
+ const {fund}=await p.prepare(90n,2026,'rehearsal',gate)
+ assert.deepEqual(fund.accounts.map(a=>a.role),[1,1,0,2,1,2,1,3,0,0,0,0])
  assert.equal(fund.accounts[9].address,tokenProgram)
  const bytes=Buffer.from(fund.data)
- assert.equal(bytes.length,359)
+ assert.equal(bytes.length,367)
  assert.equal(bytes.readBigUInt64LE(335),BigInt(entry)*1000000n)
- const prefix=Buffer.concat([Buffer.from('BOWLMA02'),cfg.id,...players.map(key),bytes.subarray(33)])
+ const prefix=Buffer.concat([Buffer.from('BOWLMA02'),cfg.id,...players.map(key),bytes.subarray(33,359)])
  const data=Buffer.concat([prefix,Buffer.alloc(90)]),n=prefix.length
  const snap={address:p.state,programAddress:program,data,executable:false}
  assert.equal((await p.next(snap,110n,2026)).stage,'funded')
@@ -54,6 +92,26 @@ for(const tokenProgram of [token22,TOKEN_PROGRAM_ADDRESS])for(const {lane,entry}
   data[n+41]^=1;await assert.rejects(next());data[n+41]^=1
   data[n+89]=128;await assert.rejects(next());data[n+89]=0
   const pending=(await next()).instructions
+  const proof=Buffer.from(data)
+  const work=Buffer.from(data)
+  work.fill(0,n)
+  const requests=new Set()
+  const transport={
+   read:async()=>({receipt:{...snap,data:work},slot:status===4?510n:150n,year:2026,commitment:'finalized'}),
+   submitOnce:async(id,ix)=>{
+    assert(!requests.has(id));requests.add(id)
+    if(ix.data[0]===4)work[n+89]|=1<<ix.data[1]
+    else {assert.equal(ix.data[0],status===4?3:2);proof.copy(work)}
+    return 'confirmed'
+   },
+   reconcile:async()=>work[n+89]===credits.reduce((mask,x,i)=>x?mask|(1<<i):mask,0)
+  }
+  await assert.rejects(p.settle({...transport,read:async()=>({...await transport.read(),commitment:'processed'})},result))
+  assert.equal(await p.settle({...transport,submitOnce:async()=> 'pending'},result),'pending')
+  assert.equal(await p.settle(transport,result),'reconciled')
+  assert.equal(requests.size,1+pending.length)
+  assert.equal(await p.settle(transport,result),'reconciled')
+  assert.equal(await p.settle({...transport,reconcile:async()=>false},result),'review')
   assert.equal(pending.length,credits.filter(Boolean).length)
   for(const ix of pending){
    assert.equal(ix.data[0],4)
