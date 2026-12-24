@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import bs58 from 'bs58'
 import {TOKEN_PROGRAM_ADDRESS} from '@solana-program/token'
-import {inspectMint} from '../scripts/check-mint.mjs'
+import {inspectMint,token2022} from '../scripts/check-mint.mjs'
 
 const genesis='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'
 const synthetic=bs58.encode(Buffer.alloc(32,0xd3))
@@ -99,11 +99,35 @@ await blocked(change(r=>{r.context.slot=0}),'INVALID_FINALIZED_CONTEXT')
 await blocked(change(r=>{r.value=null}),'MISSING_OR_INVALID_ACCOUNT')
 await blocked(change(r=>{r.value.executable=true}),'MISSING_OR_INVALID_ACCOUNT')
 await blocked(change(r=>{r.value.lamports=0}),'MISSING_OR_INVALID_ACCOUNT')
-await blocked(change(r=>{r.value.owner=marker}),'REQUIRE_LEGACY_SPL_TOKEN')
+await blocked(change(r=>{r.value.owner=marker}),'UNSUPPORTED_TOKEN_PROGRAM')
 await blocked(change(r=>{r.value.space=165}),'INVALID_MINT_LAYOUT')
 await blocked(change(r=>{r.value.data[1]='jsonParsed'}),'INVALID_MINT_LAYOUT')
 await blocked(change(r=>{r.value.data[0]='!'.repeat(112)}),'INVALID_MINT_DATA')
 await blocked(change(r=>{r.value.data[0]=Buffer.alloc(83).toString('base64')}),'INVALID_MINT_DATA')
+
+const tlv=(id,value)=>Buffer.concat([Buffer.from([id,0,value.length&255,value.length>>8]),value])
+const identity=Buffer.concat([Buffer.alloc(32),Buffer.from(bs58.decode(synthetic))])
+const pointer=tlv(18,identity),metadata=tlv(19,Buffer.concat([identity,Buffer.alloc(16)]))
+const modern=(records=[],edit=()=>{})=>change(r=>{
+ const a=r.value
+ a.owner=token2022
+ const b=Buffer.concat([Buffer.from(a.data[0],'base64'),...(records.length?[Buffer.alloc(83),Buffer.of(1),...records]:[])])
+ edit(b);a.space=b.length;a.data[0]=b.toString('base64')
+})
+for(const entries of [[],[pointer,metadata],[metadata,pointer]]){
+ const report=await fixture(modern(entries))
+ assert.equal(report.status,'REVIEW_REQUIRED')
+ assert.equal(report.tokenProgram,token2022)
+ assert.equal(report.extensions.length,entries.length)
+}
+for(const id of [1,3,4,6,7,9,12,14,26,255])
+ await blocked(modern([pointer,metadata,tlv(id,Buffer.alloc(1))]),'UNSUPPORTED_TOKEN_2022_EXTENSION')
+for(const records of [[pointer],[metadata],[pointer,pointer],[pointer,metadata.subarray(0,-1)],[pointer,metadata,Buffer.of(1)]])
+ await blocked(modern(records),'INVALID_TOKEN_2022_LAYOUT')
+for(const pos of [82,165,202,270,300])
+ await blocked(modern([pointer,metadata],b=>b[pos]^=1),'INVALID_TOKEN_2022_LAYOUT')
+await blocked(modern([pointer,metadata],b=>b[46]=1),'ACTIVE_FREEZE_AUTHORITY')
+await blocked({mint:token2022},'EXPECTED_PUBLIC_MINT',0)
 
 // No arguments or a disallowed http endpoint must stop before any opportunity to connect.
 const cli=fileURLToPath(new URL('../scripts/check-mint.mjs',import.meta.url))

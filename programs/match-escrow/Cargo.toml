@@ -11,6 +11,7 @@ crate-type = ["cdylib", "lib"]
 no-entrypoint = []
 
 [dependencies]
+solana-curve25519 = "=2.3.13"
 borsh = { version = "=1.5.7", features = ["derive"] }
 solana-program = { version = "=2.3.0", features = ["borsh"] }
 spl-token = { version = "=8.0.0", features = ["no-entrypoint"] }
