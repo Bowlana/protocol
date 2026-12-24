@@ -1,3 +1,4 @@
+import assetConfig from '../lib/ranked-asset.json' with {type:'json'}
 import assert from 'node:assert/strict'
 import {build} from 'esbuild'
 import {generateKeyPairSigner,getAddressEncoder} from '@solana/kit'
@@ -17,9 +18,9 @@ const cfg={program,mint,sponsor,players,referees,destinations,openingYear:2026,o
  id:Buffer.alloc(32,7),acceptBy:100n,refundAt:500n,decimals:6,tokenProgram:token22,lane:22}
 const digest=Buffer.alloc(32,8)
 const key=a=>Buffer.from(getAddressEncoder().encode(a))
-assert.equal(mint,'6vzVRhxbXWH7zVn4CZNqdRam4ow32ThUqhLHLFs6pump')
-assert.equal(rankedAsset.name,'ew')
-assert.equal(rankedAsset.symbol,'qqwe')
+assert.equal(mint,assetConfig.mint)
+assert.equal(rankedAsset.name,assetConfig.name)
+assert.equal(rankedAsset.symbol,assetConfig.symbol)
 for(const change of [{mint:otherMint},{tokenProgram:TOKEN_PROGRAM_ADDRESS},{decimals:9},{players:[sponsor,players[1]]},{tokenProgram:program},{lane:99},{id:Buffer.alloc(32)},{decimals:2}]){
  await assert.rejects(escrowPlan({...cfg,...change}))
 }
