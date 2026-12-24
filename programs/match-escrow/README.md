@@ -57,17 +57,17 @@ In a clean private build environment with a supported Rust toolchain and Solana 
 rustc --version
 cargo --version
 cargo build-sbf --version
-cargo generate-lockfile
+cargo fetch --locked
 cargo test --locked
 cargo build-sbf -- --locked
 ```
 
-No Cargo.lock was generated here. Repeat the locked build in a second clean environment and compare the binaries before any release decision. A verifier still needs access to a reviewed source snapshot. Keeping the repository private limits independent public rebuilds.
+Cargo.lock is included. Repeat the locked build in a second clean environment and compare the binaries before any release decision. A verifier still needs access to a reviewed source snapshot. Keeping the repository private limits independent public rebuilds.
 
 ## Release blockers
 
 1. Confirm asset, authorities, treasury custody, approved entries and deadlines. Treat old in-game balances as entirely separate. Review geographic eligibility, age restrictions and applicable rules before any value-bearing match.
 2. Review dependencies, compile and run the Rust tests, then exercise the actual SBF binary in a local validator with a disposable fixture mint. The policy must remain disabled in production. Record fixture approval separately and never ship fixture keys or addresses.
 3. Exercise wrong mint, wrong token program, frozen accounts, substituted accounts, delegates, missing signatures, stale offers, interrupted deposits, failed burns, simultaneous outcomes, duplicate claims, compromised beneficiaries, donation handling, expiry and UTC rollover. Measure compute and transaction size. Verify atomic rollback, claim liveness and post-settlement reconciliation.
-4. Implement and independently review signing UX, match-result evidence, referee independence, journal bootstrap, monitoring, recovery, upgrade controls and operational pause. No production client, signer service or activation switch is included here.
+4. Implement and independently review signing UX, match-result evidence, referee independence, journal bootstrap, monitoring, recovery, upgrade controls and operational pause. The server and signer integrations require operator configuration.
 5. Obtain a qualified external review of the exact source, policy and release artifact. Record remediation, retest and explicit launch authorization separately. This package is neither an audit report nor a deployment.
