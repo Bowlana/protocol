@@ -138,7 +138,10 @@ fn validate_terms(t: &Terms, id: [u8; 32], players: [Pubkey; 2], slot: u64, vaul
     ];
     for (i, key) in ids.iter().enumerate() {
         valid(*key != system_program::id() && *key != vault && !ids[..i].contains(key))?;
-        if i < 6 { valid(key.is_on_curve())?; }
+        if i < 6 {
+            use solana_curve25519::edwards::{validate_edwards, PodEdwardsPoint};
+            valid(validate_edwards(&PodEdwardsPoint(key.to_bytes())))?;
+        }
     }
     let unit = scale(p)?;
     valid(t.entry == court_entry(t.lane, unit)?)?;
@@ -356,6 +359,38 @@ fn load_gate(program: &Pubkey, gate: &AccountInfo, policy: &Policy) -> R<Gate> {
     borsh::from_slice(&gate.try_borrow_data()?).map_err(|_| ProgramError::InvalidAccountData)
 }
 
+// Isolate funding from settlement to stay within Solana's SBF frame limit.
+#[inline(never)]
+fn fund_match(program: &Pubkey, accounts: &[AccountInfo], clock: &Clock,
+              (match_id, terms, epoch): ([u8; 32], Terms, u64)) -> ProgramResult {
+    let [state, vault, mint, a, source_a, b, source_b, sponsor, system, spl, journal, gate] = accounts
+        else { return Err(ProgramError::InvalidArgument); };
+    let p = &terms.policy;
+    valid(funding_policy()? == *p && p.sponsor == *sponsor.key)?;
+    load_gate(program, gate, p)?.check(epoch,false)?;
+    signer(a)?;
+    signer(b)?;
+    let (key, bump) = derive(program, &[MATCH, &match_id])?;
+    valid(key == *state.key)?;
+    let players = [*a.key, *b.key];
+    validate_terms(&terms, match_id, players, clock.slot, *vault.key)?;
+    check_mint(p, mint, spl)?;
+    // No match may start without the current calendar year's journal.
+    let year = utc_year(clock.unix_timestamp)?;
+    journal_for(program, journal, p, year)?;
+    let old = balance(vault, p, state.key, true)?;
+    valid(balance(source_a, p, a.key, false)? >= terms.entry)?;
+    valid(balance(source_b, p, b.key, false)? >= terms.entry)?;
+    allocate(program, state, sponsor, system, &[MATCH, &match_id, &[bump]], RECEIPT_SIZE)?;
+    transfer(source_a, vault, a, mint, spl, terms.entry, p.decimals, &[])?;
+    transfer(source_b, vault, b, mint, spl, terms.entry, p.decimals, &[])?;
+    valid(balance(vault, p, state.key, true)? == add(old, mul(terms.entry, 2)?)?)?;
+    write(state, &Receipt {
+        magic: TAG, match_id, players, terms, status: Status::Funded,
+        evidence: ZERO, finalized_at: 0, credits: [0; 5], burned: 0, claimed: 0,
+    })
+}
+
 pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
     valid(get_stack_height() == TRANSACTION_LEVEL_STACK_HEIGHT)?;
     let action: Action = borsh::from_slice(data).map_err(|_| ProgramError::InvalidInstructionData)?;
@@ -394,34 +429,8 @@ pub fn process_instruction(program: &Pubkey, accounts: &[AccountInfo], data: &[u
             current.change(&p,epoch,pause,&keys)?;
             write(gate,&current)
         }
-        Action::Fund { match_id, terms, epoch } => {
-            let [state, vault, mint, a, source_a, b, source_b, sponsor, system, spl, journal, gate] = accounts
-                else { return Err(ProgramError::InvalidArgument); };
-            let p = &terms.policy;
-            valid(funding_policy()? == *p && p.sponsor == *sponsor.key)?;
-            load_gate(program, gate, p)?.check(epoch,false)?;
-            signer(a)?;
-            signer(b)?;
-            let (key, bump) = derive(program, &[MATCH, &match_id])?;
-            valid(key == *state.key)?;
-            let players = [*a.key, *b.key];
-            validate_terms(&terms, match_id, players, clock.slot, *vault.key)?;
-            check_mint(p, mint, spl)?;
-            // No match may start without the current calendar year's journal.
-            let year = utc_year(clock.unix_timestamp)?;
-            journal_for(program, journal, p, year)?;
-            let old = balance(vault, p, state.key, true)?;
-            valid(balance(source_a, p, a.key, false)? >= terms.entry)?;
-            valid(balance(source_b, p, b.key, false)? >= terms.entry)?;
-            allocate(program, state, sponsor, system, &[MATCH, &match_id, &[bump]], RECEIPT_SIZE)?;
-            transfer(source_a, vault, a, mint, spl, terms.entry, p.decimals, &[])?;
-            transfer(source_b, vault, b, mint, spl, terms.entry, p.decimals, &[])?;
-            valid(balance(vault, p, state.key, true)? == add(old, mul(terms.entry, 2)?)?)?;
-            write(state, &Receipt {
-                magic: TAG, match_id, players, terms, status: Status::Funded,
-                evidence: ZERO, finalized_at: 0, credits: [0; 5], burned: 0, claimed: 0,
-            })
-        }
+        Action::Fund { match_id, terms, epoch } =>
+            fund_match(program, accounts, &clock, (match_id, terms, epoch)),
         Action::Resolve { outcome, evidence } => {
             let [state, vault, mint, journal, r1, r2, spl] = accounts
                 else { return Err(ProgramError::InvalidArgument); };
