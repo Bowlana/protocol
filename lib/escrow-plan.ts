@@ -1,18 +1,19 @@
+import assetConfig from './ranked-asset.json'
 // Server-side unsigned instruction planner. No browser input, RPC, signer or
 // live payment switch. Use only independently verified finalized snapshots.
 import {ed25519} from '@noble/curves/ed25519.js'
-import {appendTransactionMessageInstruction,blockhash,compileTransaction,
+import {createNoopSigner,appendTransactionMessageInstruction,blockhash,compileTransaction,
  createTransactionMessage,getTransactionEncoder,setTransactionMessageFeePayer,
  setTransactionMessageLifetimeUsingBlockhash,address,getAddressEncoder,getProgramDerivedAddress,isOffCurveAddress,
  type Address,type Instruction,type AccountRole} from '@solana/kit'
-import {TOKEN_PROGRAM_ADDRESS,findAssociatedTokenPda} from '@solana-program/token'
+import {getCreateAssociatedTokenIdempotentInstruction,TOKEN_PROGRAM_ADDRESS,findAssociatedTokenPda} from '@solana-program/token'
 import {courtFor} from './progression'
 import {annualCap} from './economy'
 import {matchPlan} from './match-plan'
 
 export const token22=address('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
 export const rankedAsset=Object.freeze({
- mint:address('6vzVRhxbXWH7zVn4CZNqdRam4ow32ThUqhLHLFs6pump'),tokenProgram:token22,decimals:6,name:'ew',symbol:'qqwe'
+ ...assetConfig,mint:address(assetConfig.mint),tokenProgram:token22,decimals:6
 })
 const system=address('11111111111111111111111111111111')
 type Triple=readonly [Address,Address,Address]
@@ -111,7 +112,8 @@ async function plan(cfg:Config){
   const {fund}=await prepare(slot,year,'rehearsal',snapshot)
   const base=setTransactionMessageFeePayer(sponsor,createTransactionMessage({version:'legacy'}))
   const msg=setTransactionMessageLifetimeUsingBlockhash({blockhash:blockhash(hash),lastValidBlockHeight:zero},base)
-  const tx=compileTransaction(appendTransactionMessageInstruction(fund,msg))
+  const createVault=getCreateAssociatedTokenIdempotentInstruction({payer:createNoopSigner(sponsor),ata:vault,owner:state,mint,tokenProgram})
+  const tx=compileTransaction(appendTransactionMessageInstruction(fund,appendTransactionMessageInstruction(createVault,msg)))
   const original=Uint8Array.from(getTransactionEncoder().encode(tx))
   const required=Object.keys(tx.signatures)
   const offset=193
